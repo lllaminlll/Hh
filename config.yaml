@@ -1,0 +1,44 @@
+search:
+  text: "product manager"          # ключевой запрос
+  experience: "between1And3"       # noExperience | between1And3 | between3And6 | moreThan6
+  area: 1                          # 1 = Москва, 113 = Россия
+  schedule: null                   # remote и т.д., опционально
+  salary: null                     # опционально
+  only_with_salary: false
+  search_field: "name"             # искать в названии вакансии
+  period: 7                        # вакансии за последние N дней
+
+resume_id: "XXXX"                  # из URL резюме: hh.ru/resume/<этот_хэш>
+mode: "api"                        # api | browser
+
+# User-Agent обязателен для api.hh.ru (иначе 400). Подставь свой email.
+user_agent: "hh-autoapply/1.0 (you@example.com)"
+
+limits:
+  max_per_run: 50                  # максимум откликов за один запуск
+  max_per_day: 120                 # дневной потолок (лимит hh ~200, берём с запасом)
+  pause_min_sec: 5
+  pause_max_sec: 15                # рандомная пауза между откликами
+
+blacklist_companies: []            # подстроки названий работодателей
+blacklist_keywords: []             # стоп-слова в названии вакансии (например "стажёр", "senior")
+
+cover_letter:
+  use_claude: true
+  model: "claude-sonnet-4-6"
+  # Краткий профиль — подставляется в промт Claude, чтобы письмо было про тебя.
+  profile: >
+    Продакт-менеджер с опытом 2 года: запуск фич в B2C-продукте,
+    A/B-тесты, работа с аналитикой и командой разработки.
+  # ВАЖНО: в письмах запрещены любые ссылки (URL) — спам-фильтр hh может дать
+  # теневой бан. Санитайзер вырезает ссылки после генерации автоматически.
+  fallback_template: |
+    Здравствуйте! Заинтересовала ваша вакансия {vacancy_name}.
+    Мой опыт релевантен требованиям, буду рад обсудить детали.
+
+browser:
+  storage_state: "storage_state.json"   # создаётся командой: python main.py login
+  headless: true
+
+db_path: "hh_autoapply.sqlite3"
+manual_review_csv: "manual_review.csv"
