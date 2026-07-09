@@ -40,6 +40,23 @@ _PROMPT_TEMPLATE = """Напиши короткое сопроводительн
 
 В ответе верни только текст письма, без пояснений."""
 
+_QUESTION_PROMPT_TEMPLATE = """Я откликаюсь на вакансию на hh.ru, работодатель задал вопрос в форме отклика.
+Ответь на вопрос от моего лица.
+
+Требования к ответу:
+- 1-3 предложения, по существу, без воды;
+- честно, только на основе моего профиля — ничего не выдумывай;
+- без ссылок (никаких URL), без markdown;
+- на русском языке.
+
+Вакансия: {name}
+Вопрос работодателя: {question}
+Мой профиль: {profile}
+
+В ответе верни только текст ответа, без пояснений."""
+
+_MAX_ANSWER_LENGTH = 500
+
 
 def sanitize_letter(text: str, max_length: int = 1000) -> str:
     """Вырезает URL и markdown, схлопывает пробелы, обрезает до лимита."""
@@ -82,6 +99,35 @@ class CoverLetterGenerator:
             self._cfg.fallback_template.format(vacancy_name=name),
             self._cfg.max_length,
         )
+
+    async def answer_question(self, vacancy: dict[str, Any], question: str) -> str | None:
+        """Ответ на вопрос работодателя в форме отклика.
+
+        None — если Claude недоступен или не ответил: вакансию нужно
+        отправить в manual_review, ничего не выдумываем.
+        """
+        if self._client is None:
+            return None
+        prompt = _QUESTION_PROMPT_TEMPLATE.format(
+            name=vacancy.get("name") or "",
+            question=question.strip()[:1000],
+            profile=self._cfg.profile or "не указан",
+        )
+        try:
+            response = await self._client.messages.create(
+                model=self._cfg.model,
+                max_tokens=512,  # ответ короткий (1-3 предложения)
+                messages=[{"role": "user", "content": prompt}],
+            )
+        except Exception as exc:  # noqa: BLE001 — вопрос без ответа => manual
+            logger.warning("Claude не ответил на вопрос работодателя ({})", exc)
+            return None
+        text = "".join(
+            block.text for block in response.content if block.type == "text"
+        ).strip()
+        if not text:
+            return None
+        return sanitize_letter(text, _MAX_ANSWER_LENGTH)
 
     async def _generate_with_claude(self, vacancy: dict[str, Any]) -> str:
         assert self._client is not None

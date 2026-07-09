@@ -32,6 +32,9 @@ class LimitsConfig(BaseModel):
 class CoverLetterConfig(BaseModel):
     use_claude: bool = True
     model: str = "claude-sonnet-4-6"
+    # Отвечать через Claude на текстовые вопросы работодателя (browser-режим).
+    # Вопросы с вариантами выбора всегда уходят в manual_review.
+    answer_questions: bool = True
     profile: str = ""
     fallback_template: str = (
         "Здравствуйте! Заинтересовала ваша вакансия {vacancy_name}. "

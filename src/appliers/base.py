@@ -12,6 +12,9 @@ from src.models import ApplyStatus
 class ApplyResult:
     status: ApplyStatus
     reason: str = ""
+    # Дополнение к отправленному сообщению (например, ответы на вопросы
+    # работодателя) — сохраняется в журнал вместе с письмом
+    note: str = ""
 
 
 class StopRunError(Exception):

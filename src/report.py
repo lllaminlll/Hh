@@ -77,6 +77,12 @@ def show_stats(session_factory: SessionFactory) -> None:
             .where(Application.created_at >= day_start)
             .group_by(Application.status)
         ).all()
+        state_rows = session.execute(
+            select(Application.negotiation_state, func.count())
+            .where(Application.status == ApplyStatus.APPLIED.value)
+            .where(Application.negotiation_state != "")
+            .group_by(Application.negotiation_state)
+        ).all()
 
     total = dict(total_rows)
     today = dict(today_rows)
@@ -87,6 +93,13 @@ def show_stats(session_factory: SessionFactory) -> None:
     for status in statuses:
         print(f"{status:<10}{today.get(status, 0):>10}{total.get(status, 0):>10}")
     print(f"{'итого':<10}{sum(today.values()):>10}{sum(total.values()):>10}")
+
+    if state_rows:
+        applied_total = total.get(ApplyStatus.APPLIED.value, 0)
+        print("\nСтатусы переговоров (обновляются командой: python main.py sync)")
+        for state, count in sorted(state_rows, key=lambda r: -r[1]):
+            share = f" ({count / applied_total:.0%})" if applied_total else ""
+            print(f"  {state}: {count}{share}")
 
 
 def show_manual(session_factory: SessionFactory) -> None:

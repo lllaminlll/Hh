@@ -77,3 +77,23 @@ class HHClient:
         response = await request_with_backoff(send)
         response.raise_for_status()
         return response.json()
+
+    async def list_negotiations(self) -> list[dict[str, Any]]:
+        """Все переговоры соискателя (GET /negotiations) — для синка статусов."""
+        items: list[dict[str, Any]] = []
+        page = 0
+        while True:
+            async def send(p: int = page) -> httpx.Response:
+                return await self._http.get(
+                    "/negotiations", params={"page": p, "per_page": PER_PAGE}
+                )
+
+            response = await request_with_backoff(send)
+            response.raise_for_status()
+            data = response.json()
+            items.extend(data.get("items", []))
+            page += 1
+            if page >= int(data.get("pages", 0)):
+                break
+            await asyncio.sleep(PAGE_PAUSE_SEC)
+        return items

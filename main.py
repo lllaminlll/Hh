@@ -4,6 +4,7 @@
   python main.py run [--dry-run] [--live]   основной запуск (первый — всегда dry-run)
   python main.py stats                      статистика из SQLite
   python main.py manual                     список вакансий для ручной обработки
+  python main.py sync                       подтянуть статусы откликов из hh
   python main.py login                      сохранить сессию браузера для mode: browser
 """
 from __future__ import annotations
@@ -26,17 +27,19 @@ from src.filters import check_details, check_search_item
 from src.models import (
     ApplyStatus,
     applied_count_today,
+    blocked_vacancy_ids,
     create_session_factory,
     has_any_applications,
-    known_vacancy_ids,
     record_application,
+    record_skip,
+    update_negotiation_states,
 )
 from src.report import RunReport, export_manual_csv, show_manual, show_stats
 from src.search import HHClient
-from src.utils import RateLimitExhaustedError
+from src.utils import RateLimitExhaustedError, parse_hh_datetime
 
 
-def make_applier(cfg: AppConfig, secrets: Secrets) -> Applier:
+def make_applier(cfg: AppConfig, secrets: Secrets, letters: CoverLetterGenerator) -> Applier:
     if cfg.mode == "api":
         return ApiApplier(
             user_agent=cfg.user_agent,
@@ -46,7 +49,8 @@ def make_applier(cfg: AppConfig, secrets: Secrets) -> Applier:
     # импорт здесь, чтобы api-режим работал без установленного playwright
     from src.appliers.browser import BrowserApplier
 
-    return BrowserApplier(cfg.browser)
+    answers = letters if cfg.cover_letter.answer_questions else None
+    return BrowserApplier(cfg.browser, answers=answers)
 
 
 async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -> None:
@@ -79,7 +83,7 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
         return
     budget = min(cfg.limits.max_per_run, cfg.limits.max_per_day - applied_today)
 
-    known = known_vacancy_ids(session_factory)
+    known = blocked_vacancy_ids(session_factory)
     report = RunReport()
     hh = HHClient(cfg.user_agent, secrets.hh_access_token)
     letters = CoverLetterGenerator(cfg.cover_letter, secrets.anthropic_api_key or None)
@@ -103,14 +107,15 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
                     record_application(session_factory, item, ApplyStatus.MANUAL, decision.reason)
             else:
                 report.skipped[decision.reason] += 1
-                # already_applied не пишем повторно, чтобы не раздувать журнал
+                # скипы пересматриваются на каждом запуске; пишем через upsert,
+                # чтобы не раздувать журнал; already_applied не пишем вовсе
                 if not dry_run and decision.reason != "already_applied":
-                    record_application(session_factory, item, ApplyStatus.SKIPPED, decision.reason)
+                    record_skip(session_factory, item, decision.reason)
 
         logger.info("Кандидатов после фильтров: {} (лимит на этот запуск: {})", len(candidates), budget)
 
         if not dry_run:
-            applier = make_applier(cfg, secrets)
+            applier = make_applier(cfg, secrets, letters)
             await applier.start()
 
         # --- отклики: строго последовательно, с паузами ---
@@ -139,7 +144,7 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
             if decision.action == "skip":
                 report.skipped[decision.reason] += 1
                 if not dry_run:
-                    record_application(session_factory, details, ApplyStatus.SKIPPED, decision.reason)
+                    record_skip(session_factory, details, decision.reason)
                 continue
 
             if dry_run:
@@ -156,7 +161,12 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
             message = await letters.generate(details)
             assert applier is not None
             result = await applier.apply(details, message)
-            record_application(session_factory, details, result.status, result.reason)
+            sent_message = message
+            if result.note:
+                sent_message = f"{message}\n\n--- Ответы на вопросы ---\n{result.note}"
+            record_application(
+                session_factory, details, result.status, result.reason, message=sent_message
+            )
 
             if result.status == ApplyStatus.APPLIED:
                 report.applied += 1
@@ -193,6 +203,37 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
     export_manual_csv(report.manual, Path(cfg.manual_review_csv))
 
 
+async def sync_negotiations(config_path: Path) -> None:
+    """Подтягивает статусы переговоров (приглашение/отказ) из GET /negotiations."""
+    cfg = load_config(config_path)
+    secrets = Secrets()
+    if not secrets.hh_access_token:
+        logger.error("HH_ACCESS_TOKEN не задан в .env — синк статусов невозможен")
+        sys.exit(1)
+
+    session_factory = create_session_factory(cfg.db_path)
+    hh = HHClient(cfg.user_agent, secrets.hh_access_token)
+    try:
+        negotiations = await hh.list_negotiations()
+    finally:
+        await hh.close()
+
+    states: dict[str, tuple[str, Any]] = {}
+    for negotiation in negotiations:
+        vacancy = negotiation.get("vacancy") or {}
+        vacancy_id = str(vacancy.get("id") or "")
+        state = ((negotiation.get("state") or {}).get("id")) or ""
+        if vacancy_id and state:
+            states[vacancy_id] = (state, parse_hh_datetime(negotiation.get("updated_at")))
+
+    changed = update_negotiation_states(session_factory, states)
+    logger.info(
+        "Переговоров получено: {}, статусов обновлено: {}. Смотри: python main.py stats",
+        len(negotiations),
+        changed,
+    )
+
+
 async def login_flow(config_path: Path) -> None:
     """Открывает браузер для ручного логина и сохраняет storage_state."""
     cfg = load_config(config_path)
@@ -221,6 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("stats", help="статистика за сегодня/всего")
     sub.add_parser("manual", help="список вакансий для ручной обработки")
+    sub.add_parser("sync", help="подтянуть статусы откликов (приглашение/отказ) из hh")
     sub.add_parser("login", help="сохранить сессию браузера для mode: browser")
     return parser
 
@@ -237,6 +279,8 @@ def main() -> None:
     elif args.command == "manual":
         cfg = load_config(config_path)
         show_manual(create_session_factory(cfg.db_path))
+    elif args.command == "sync":
+        asyncio.run(sync_negotiations(config_path))
     elif args.command == "login":
         asyncio.run(login_flow(config_path))
 

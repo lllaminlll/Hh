@@ -23,6 +23,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.appliers.base import Applier, ApplyResult, CaptchaDetectedError
 from src.config import BrowserConfig
+from src.cover_letter import CoverLetterGenerator
 from src.models import ApplyStatus
 
 # --- Селекторы hh.ru (могут меняться при обновлении вёрстки) ---------------
@@ -35,6 +36,10 @@ ALREADY_APPLIED = '[data-qa="vacancy-response-link-view-topic"]'
 CAPTCHA_ELEMENT = 'img[alt*="captcha" i], iframe[src*="captcha" i], input[name="captchaText"]'
 # Маркеры в URL, означающие редирект на проверку/логин
 CAPTCHA_URL_MARKERS = ("captcha", "showcaptcha", "/account/login")
+# Форма отклика (попап или отдельная страница) — область поиска вопросов
+RESPONSE_FORM = f'form:has({SUBMIT_BUTTON})'
+# Вопросы с вариантами выбора автоматизировать нельзя -> manual_review
+CHOICE_INPUTS = 'input[type="radio"], input[type="checkbox"], select'
 
 # Случайные задержки между действиями внутри страницы
 ACTION_PAUSE_RANGE = (1.0, 3.0)
@@ -42,8 +47,14 @@ DEFAULT_TIMEOUT_MS = 10_000
 
 
 class BrowserApplier(Applier):
-    def __init__(self, cfg: BrowserConfig) -> None:
+    def __init__(
+        self,
+        cfg: BrowserConfig,
+        answers: CoverLetterGenerator | None = None,
+    ) -> None:
         self._cfg = cfg
+        # Генератор ответов на вопросы работодателя; None -> вопросы в manual
+        self._answers = answers
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._context: BrowserContext | None = None
@@ -110,6 +121,14 @@ class BrowserApplier(Applier):
             await letter.first.fill(message)
             await self._pause()
 
+        # Вопросы работодателя в форме отклика: свободные текстовые поля
+        # заполняем ответами Claude, вопросы с вариантами выбора — в manual
+        qa_note = ""
+        questions_result = await self._handle_questions(page, vacancy)
+        if isinstance(questions_result, ApplyResult):
+            return questions_result
+        qa_note = questions_result
+
         submit = page.locator(SUBMIT_BUTTON)
         if await submit.count():
             await submit.first.click()
@@ -122,10 +141,52 @@ class BrowserApplier(Applier):
             await page.locator(ALREADY_APPLIED).first.wait_for(
                 state="visible", timeout=7_000
             )
-            return ApplyResult(ApplyStatus.APPLIED)
+            return ApplyResult(ApplyStatus.APPLIED, note=qa_note)
         except PlaywrightTimeoutError:
             logger.warning("Отклик на {} не подтверждён на странице — проверь руками", url)
-            return ApplyResult(ApplyStatus.MANUAL, "submit_not_confirmed")
+            return ApplyResult(ApplyStatus.MANUAL, "submit_not_confirmed", note=qa_note)
+
+    async def _handle_questions(
+        self, page: Page, vacancy: dict[str, Any]
+    ) -> ApplyResult | str:
+        """Заполняет текстовые вопросы работодателя в форме отклика.
+
+        Возвращает строку с заметкой «вопрос/ответ» (пустую, если вопросов нет)
+        либо ApplyResult(MANUAL, ...), когда автоматизировать нельзя.
+        """
+        form = page.locator(RESPONSE_FORM).first
+        if not await form.count():
+            return ""
+
+        if await form.locator(CHOICE_INPUTS).count():
+            logger.info("В форме отклика вопросы с вариантами ответа — в manual_review")
+            return ApplyResult(ApplyStatus.MANUAL, "questions_with_choices")
+
+        notes: list[str] = []
+        textareas = form.locator("textarea:visible")
+        for i in range(await textareas.count()):
+            field = textareas.nth(i)
+            data_qa = (await field.get_attribute("data-qa")) or ""
+            if "letter" in data_qa:
+                continue  # поле сопроводительного уже заполнено
+            if (await field.input_value()).strip():
+                continue
+            # Текст вопроса — из ближайшего контейнера поля
+            question = await field.evaluate(
+                "n => { const c = n.closest('fieldset, label, div');"
+                " return c ? c.innerText.trim() : ''; }"
+            )
+            question = (question or "Вопрос работодателя (текст не распознан)")[:500]
+            if self._answers is None:
+                return ApplyResult(ApplyStatus.MANUAL, "questions_need_answer")
+            answer = await self._answers.answer_question(vacancy, question)
+            if not answer:
+                return ApplyResult(ApplyStatus.MANUAL, "questions_no_answer")
+            await field.fill(answer)
+            await self._pause()
+            logger.info("Ответ на вопрос работодателя: {}...", question[:80])
+            notes.append(f"Вопрос: {question}\nОтвет: {answer}")
+        return "\n\n".join(notes)
 
     @staticmethod
     async def _pause() -> None:
