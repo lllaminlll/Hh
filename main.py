@@ -90,7 +90,8 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
     applier: Applier | None = None
 
     try:
-        logger.info("Поиск вакансий: «{}» (режим: {}, dry-run: {})", cfg.search.text, cfg.mode, dry_run)
+        queries = cfg.search.text if isinstance(cfg.search.text, list) else [cfg.search.text]
+        logger.info("Поиск вакансий: {} (режим: {}, dry-run: {})", " | ".join(queries), cfg.mode, dry_run)
         items = await hh.search_vacancies(cfg.search)
         report.found = len(items)
         logger.info("Найдено вакансий: {}", len(items))

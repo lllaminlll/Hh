@@ -13,7 +13,8 @@ DEFAULT_CONFIG_PATH = Path("config.yaml")
 
 
 class SearchConfig(BaseModel):
-    text: str
+    # Один запрос или список запросов (несколько целевых ролей)
+    text: str | list[str]
     experience: str | None = None
     area: int | None = None
     schedule: str | None = None

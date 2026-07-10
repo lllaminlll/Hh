@@ -49,11 +49,18 @@ _QUESTION_PROMPT_TEMPLATE = """Я откликаюсь на вакансию н�
 - без ссылок (никаких URL), без markdown;
 - на русском языке.
 
+ВАЖНО: если в профиле нет информации, чтобы честно ответить на вопрос
+(например, спрашивают зарплатные ожидания или сроки выхода, а в профиле их
+нет или стоит пометка «заполни»), верни ровно одно слово: NO_DATA
+
 Вакансия: {name}
 Вопрос работодателя: {question}
 Мой профиль: {profile}
 
-В ответе верни только текст ответа, без пояснений."""
+В ответе верни только текст ответа (или NO_DATA), без пояснений."""
+
+# Маркер «в профиле нет данных для честного ответа» -> вакансия в manual_review
+_NO_DATA_MARKER = "NO_DATA"
 
 _MAX_ANSWER_LENGTH = 500
 
@@ -126,6 +133,9 @@ class CoverLetterGenerator:
             block.text for block in response.content if block.type == "text"
         ).strip()
         if not text:
+            return None
+        if _NO_DATA_MARKER in text[:40].upper():
+            logger.info("В профиле нет данных для ответа на вопрос: {}...", question[:80])
             return None
         return sanitize_letter(text, _MAX_ANSWER_LENGTH)
 

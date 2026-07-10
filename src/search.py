@@ -31,9 +31,25 @@ class HHClient:
         await self._http.aclose()
 
     async def search_vacancies(self, cfg: SearchConfig) -> list[dict[str, Any]]:
-        """Собирает все вакансии по запросу, проходя по страницам."""
+        """Собирает вакансии по всем запросам из конфига, с дедупликацией."""
+        queries = cfg.text if isinstance(cfg.text, list) else [cfg.text]
+        items: dict[str, dict[str, Any]] = {}
+        for query in queries:
+            before = len(items)
+            await self._search_one(query, cfg, items)
+            logger.info("Запрос «{}»: +{} новых (всего {})", query, len(items) - before, len(items))
+            await asyncio.sleep(PAGE_PAUSE_SEC)
+        return list(items.values())
+
+    async def _search_one(
+        self,
+        query: str,
+        cfg: SearchConfig,
+        items: dict[str, dict[str, Any]],
+    ) -> None:
+        """Один поисковый запрос с пагинацией; результаты кладёт в items."""
         params: dict[str, Any] = {
-            "text": cfg.text,
+            "text": query,
             "search_field": cfg.search_field,
             "period": cfg.period,
             "per_page": PER_PAGE,
@@ -48,7 +64,6 @@ class HHClient:
         if cfg.salary is not None:
             params["salary"] = cfg.salary
 
-        items: dict[str, dict[str, Any]] = {}
         page = 0
         while True:
             async def send(p: int = page) -> httpx.Response:
@@ -66,8 +81,6 @@ class HHClient:
             if page >= pages or page * PER_PAGE >= MAX_DEPTH:
                 break
             await asyncio.sleep(PAGE_PAUSE_SEC)
-
-        return list(items.values())
 
     async def vacancy_details(self, vacancy_id: str) -> dict[str, Any]:
         """Полная карточка вакансии (test.required, key_skills, description)."""

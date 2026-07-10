@@ -1,5 +1,11 @@
 search:
-  text: "product manager"          # ключевой запрос
+  # Один запрос строкой или список запросов (несколько целевых ролей);
+  # результаты объединяются без дублей
+  text:
+    - "python разработчик"
+    - "python backend"
+    - "системный аналитик"
+    - "product manager"
   experience: "between1And3"       # noExperience | between1And3 | between3And6 | moreThan6
   area: 1                          # 1 = Москва, 113 = Россия
   schedule: null                   # remote и т.д., опционально
