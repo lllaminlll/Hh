@@ -67,8 +67,17 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
         dry_run = True
 
     if not secrets.hh_access_token:
-        logger.error("HH_ACCESS_TOKEN не задан в .env — поиск и отклики через API невозможны")
-        sys.exit(1)
+        if cfg.mode == "api":
+            logger.error(
+                "HH_ACCESS_TOKEN не задан в .env — отклики через API невозможны. "
+                "Пока нет токена, можно работать в mode: browser (поиск анонимный, "
+                "отклики через сохранённую сессию браузера)"
+            )
+            sys.exit(1)
+        logger.warning(
+            "HH_ACCESS_TOKEN не задан — поиск анонимный: фильтр по relations "
+            "(уже откликался) не работает, дубли отсекаются только по локальной базе"
+        )
     if cfg.resume_id in ("", "XXXX"):
         logger.error("resume_id не заполнен в config.yaml (возьми хэш из URL hh.ru/resume/<хэш>)")
         sys.exit(1)
@@ -85,7 +94,7 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
 
     known = blocked_vacancy_ids(session_factory)
     report = RunReport()
-    hh = HHClient(cfg.user_agent, secrets.hh_access_token)
+    hh = HHClient(cfg.user_agent, secrets.hh_access_token or None)
     letters = CoverLetterGenerator(cfg.cover_letter, secrets.anthropic_api_key or None)
     applier: Applier | None = None
 
