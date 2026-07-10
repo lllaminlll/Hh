@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
+from loguru import logger
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -35,6 +36,9 @@ class CoverLetterConfig(BaseModel):
     # Отвечать через Claude на текстовые вопросы работодателя (browser-режим).
     # Вопросы с вариантами выбора всегда уходят в manual_review.
     answer_questions: bool = True
+    # Развёрнутый профиль кандидата в отдельном файле (markdown). Если файл
+    # существует, его содержимое заменяет поле profile.
+    profile_file: str | None = None
     profile: str = ""
     fallback_template: str = (
         "Здравствуйте! Заинтересовала ваша вакансия {vacancy_name}. "
@@ -76,4 +80,18 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH) -> AppConfig:
         raise FileNotFoundError(f"Не найден конфиг: {path}")
     with path.open(encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
-    return AppConfig.model_validate(raw)
+    cfg = AppConfig.model_validate(raw)
+
+    # Профиль из файла имеет приоритет над inline-полем profile
+    if cfg.cover_letter.profile_file:
+        profile_path = Path(cfg.cover_letter.profile_file)
+        if profile_path.exists():
+            cfg.cover_letter.profile = profile_path.read_text(encoding="utf-8").strip()
+            logger.debug("Профиль загружен из {} ({} символов)", profile_path, len(cfg.cover_letter.profile))
+        else:
+            logger.warning(
+                "cover_letter.profile_file указан, но файл {} не найден — "
+                "используется поле profile из config.yaml",
+                profile_path,
+            )
+    return cfg

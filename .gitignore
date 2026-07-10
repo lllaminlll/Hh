@@ -6,3 +6,5 @@ storage_state.json
 manual_review.csv
 .venv/
 venv/
+# личные данные — живут только локально (шаблон: profile.example.md)
+profile.md
