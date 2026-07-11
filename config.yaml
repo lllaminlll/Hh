@@ -15,10 +15,13 @@ search:
   period: 7                        # вакансии за последние N дней
 
 resume_id: "XXXX"                  # из URL резюме: hh.ru/resume/<этот_хэш>
-mode: "api"                        # api | browser
+# api-режим для соискателей hh закрыл (дек 2025), поиск через api.hh.ru отдаёт
+# 403 — по умолчанию browser: поиск и отклики через сайт под твоей сессией
+mode: "browser"                    # api | browser
 
-# User-Agent обязателен для api.hh.ru (иначе 400). Подставь свой email.
-user_agent: "hh-autoapply/1.0 (you@example.com)"
+# User-Agent для api-режима. НЕ используй слова auto/apply/bot и example.com —
+# hh банит такие UA. Формат: AppName/Version (твой_email)
+user_agent: "JobSearchClient/1.0 (your.email@example.com)"
 
 limits:
   max_per_run: 50                  # максимум откликов за один запуск

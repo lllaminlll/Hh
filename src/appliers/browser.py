@@ -8,20 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import random
-from pathlib import Path
 from typing import Any
 
 from loguru import logger
-from playwright.async_api import (
-    Browser,
-    BrowserContext,
-    Page,
-    Playwright,
-    async_playwright,
-)
+from playwright.async_api import Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.appliers.base import Applier, ApplyResult, CaptchaDetectedError
+from src.browser_session import BrowserSession, human_type
 from src.config import BrowserConfig
 from src.cover_letter import CoverLetterGenerator
 from src.models import ApplyStatus
@@ -43,81 +37,38 @@ CHOICE_INPUTS = 'input[type="radio"], input[type="checkbox"], select'
 
 # Случайные задержки между действиями внутри страницы
 ACTION_PAUSE_RANGE = (1.0, 3.0)
-DEFAULT_TIMEOUT_MS = 10_000
-
-# --- Антидетект (идея из s1rry/hhautoapply) --------------------------------
-USER_AGENTS = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
-)
-VIEWPORTS = (
-    {"width": 1920, "height": 1080},
-    {"width": 1536, "height": 864},
-    {"width": 1440, "height": 900},
-    {"width": 1366, "height": 768},
-)
-# Ввод текста «по-человечески»: по словам с паузами вместо мгновенного fill
-TYPE_WORD_PAUSE_RANGE = (0.02, 0.09)
-
-
-async def human_type(locator, text: str) -> None:
-    """Печатает текст по словам со случайными паузами (антидетект)."""
-    await locator.click()
-    words = text.split(" ")
-    for i, word in enumerate(words):
-        chunk = word if i == len(words) - 1 else word + " "
-        await locator.press_sequentially(chunk, delay=random.uniform(20, 60))
-        await asyncio.sleep(random.uniform(*TYPE_WORD_PAUSE_RANGE))
 
 
 class BrowserApplier(Applier):
+    """Отклики через Playwright. Использует общий BrowserSession (тот же, что
+    и поиск) либо, если он не передан, поднимает собственный."""
+
     def __init__(
         self,
         cfg: BrowserConfig,
         answers: CoverLetterGenerator | None = None,
+        session: BrowserSession | None = None,
     ) -> None:
         self._cfg = cfg
         # Генератор ответов на вопросы работодателя; None -> вопросы в manual
         self._answers = answers
-        self._playwright: Playwright | None = None
-        self._browser: Browser | None = None
-        self._context: BrowserContext | None = None
-        self._page: Page | None = None
+        self._session = session
+        self._owns_session = session is None
 
     async def start(self) -> None:
-        state_path = Path(self._cfg.storage_state)
-        if not state_path.exists():
-            raise RuntimeError(
-                f"Не найден файл сессии {state_path}. "
-                "Сначала выполни: python main.py login"
-            )
-        self._playwright = await async_playwright().start()
-        self._browser = await self._playwright.chromium.launch(headless=self._cfg.headless)
-        # UA и viewport выбираются случайно, но фиксируются на весь запуск
-        # (консистентный отпечаток в рамках сессии)
-        self._context = await self._browser.new_context(
-            storage_state=str(state_path),
-            user_agent=random.choice(USER_AGENTS),
-            viewport=random.choice(VIEWPORTS),
-        )
-        self._page = await self._context.new_page()
-        self._page.set_default_timeout(DEFAULT_TIMEOUT_MS)
+        if self._session is None:
+            self._session = BrowserSession(self._cfg)
+            await self._session.start()
 
     async def close(self) -> None:
-        if self._context is not None:
-            await self._context.close()
-        if self._browser is not None:
-            await self._browser.close()
-        if self._playwright is not None:
-            await self._playwright.stop()
-        self._playwright = self._browser = self._context = self._page = None
+        # закрываем сеанс только если сами его создали
+        if self._owns_session and self._session is not None:
+            await self._session.close()
+            self._session = None
 
     async def apply(self, vacancy: dict[str, Any], message: str) -> ApplyResult:
-        page = self._page
-        assert page is not None, "BrowserApplier.start() не вызван"
+        assert self._session is not None, "BrowserApplier.start() не вызван"
+        page = self._session.page
 
         url = vacancy.get("alternate_url") or f"https://hh.ru/vacancy/{vacancy['id']}"
         await page.goto(url, wait_until="domcontentloaded")

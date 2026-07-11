@@ -40,7 +40,12 @@ from src.search import HHClient
 from src.utils import RateLimitExhaustedError, parse_hh_datetime
 
 
-def make_applier(cfg: AppConfig, secrets: Secrets, letters: CoverLetterGenerator) -> Applier:
+def make_applier(
+    cfg: AppConfig,
+    secrets: Secrets,
+    letters: CoverLetterGenerator,
+    session: Any = None,
+) -> Applier:
     if cfg.mode == "api":
         return ApiApplier(
             user_agent=cfg.user_agent,
@@ -51,7 +56,7 @@ def make_applier(cfg: AppConfig, secrets: Secrets, letters: CoverLetterGenerator
     from src.appliers.browser import BrowserApplier
 
     answers = letters if cfg.cover_letter.answer_questions else None
-    return BrowserApplier(cfg.browser, answers=answers)
+    return BrowserApplier(cfg.browser, answers=answers, session=session)
 
 
 async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -> None:
@@ -76,8 +81,9 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
             )
             sys.exit(1)
         logger.warning(
-            "HH_ACCESS_TOKEN не задан — поиск анонимный: фильтр по relations "
-            "(уже откликался) не работает, дубли отсекаются только по локальной базе"
+            "HH_ACCESS_TOKEN не задан — работаем через браузерную сессию. Фильтр "
+            "по relations (уже откликался) недоступен; дубли отсекаются по локальной "
+            "базе и по отметке «вы откликались» на самой странице вакансии"
         )
     if cfg.resume_id in ("", "XXXX"):
         logger.error("resume_id не заполнен в config.yaml (возьми хэш из URL hh.ru/resume/<хэш>)")
@@ -93,16 +99,30 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
         return
     budget = min(cfg.limits.max_per_run, cfg.limits.max_per_day - applied_today)
 
+    browser_mode = cfg.mode == "browser"
     known = blocked_vacancy_ids(session_factory)
     report = RunReport()
-    hh = HHClient(cfg.user_agent, secrets.hh_access_token or None)
     letters = CoverLetterGenerator(cfg.cover_letter, secrets.anthropic_api_key or None)
+    hh: HHClient | None = None
+    session: Any = None
     applier: Applier | None = None
 
     try:
         queries = cfg.search.text if isinstance(cfg.search.text, list) else [cfg.search.text]
         logger.info("Поиск вакансий: {} (режим: {}, dry-run: {})", " | ".join(queries), cfg.mode, dry_run)
-        items = await hh.search_vacancies(cfg.search)
+
+        if browser_mode:
+            # поиск через сайт hh.ru в браузере (api.hh.ru закрыт для соискателей)
+            from src.browser_search import BrowserSearch
+            from src.browser_session import BrowserSession
+
+            session = BrowserSession(cfg.browser)
+            await session.start()
+            items = await BrowserSearch(session.page).search(cfg.search)
+        else:
+            hh = HHClient(cfg.user_agent, secrets.hh_access_token or None)
+            items = await hh.search_vacancies(cfg.search)
+
         report.found = len(items)
         logger.info("Найдено вакансий: {}", len(items))
 
@@ -153,7 +173,7 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
         logger.info("Кандидатов после фильтров: {} (лимит на этот запуск: {})", len(candidates), budget)
 
         if not dry_run:
-            applier = make_applier(cfg, secrets, letters)
+            applier = make_applier(cfg, secrets, letters, session=session)
             await applier.start()
 
         # --- отклики: строго последовательно, с паузами ---
@@ -164,26 +184,32 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
                 break
 
             vacancy_id = str(item["id"])
-            try:
-                details = await hh.vacancy_details(vacancy_id)
-            except httpx.HTTPError as exc:
-                logger.warning("Не удалось получить детали вакансии {}: {}", vacancy_id, exc)
-                report.errors += 1
-                if not dry_run:
-                    record_application(session_factory, item, ApplyStatus.ERROR, f"details:{exc}")
-                continue
+            if browser_mode:
+                # деталей через API нет; работаем по данным поисковой выдачи,
+                # а тесты/вопросы/внешние отклики ловит сам браузерный отклик
+                details = item
+            else:
+                assert hh is not None
+                try:
+                    details = await hh.vacancy_details(vacancy_id)
+                except httpx.HTTPError as exc:
+                    logger.warning("Не удалось получить детали вакансии {}: {}", vacancy_id, exc)
+                    report.errors += 1
+                    if not dry_run:
+                        record_application(session_factory, item, ApplyStatus.ERROR, f"details:{exc}")
+                    continue
 
-            decision = check_details(details)
-            if decision.action == "manual":
-                report.add_manual(details, decision.reason)
-                if not dry_run:
-                    record_application(session_factory, details, ApplyStatus.MANUAL, decision.reason)
-                continue
-            if decision.action == "skip":
-                report.skipped[decision.reason] += 1
-                if not dry_run:
-                    record_skip(session_factory, details, decision.reason)
-                continue
+                decision = check_details(details)
+                if decision.action == "manual":
+                    report.add_manual(details, decision.reason)
+                    if not dry_run:
+                        record_application(session_factory, details, ApplyStatus.MANUAL, decision.reason)
+                    continue
+                if decision.action == "skip":
+                    report.skipped[decision.reason] += 1
+                    if not dry_run:
+                        record_skip(session_factory, details, decision.reason)
+                    continue
 
             score = int(item.get("_score", -1))
             if dry_run:
@@ -238,7 +264,10 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
     finally:
         if applier is not None:
             await applier.close()
-        await hh.close()
+        if hh is not None:
+            await hh.close()
+        if session is not None:
+            await session.close()
 
     report.log_summary(dry_run)
     export_manual_csv(report.manual, Path(cfg.manual_review_csv))
