@@ -30,6 +30,7 @@ class RunReport:
     errors: int = 0
     skipped: Counter[str] = field(default_factory=Counter)
     manual: list[ManualItem] = field(default_factory=list)
+    scores: list[int] = field(default_factory=list)
 
     def add_manual(self, vacancy: dict[str, Any], reason: str) -> None:
         self.manual.append(
@@ -46,6 +47,12 @@ class RunReport:
         prefix = "[dry-run] " if dry_run else ""
         logger.info("{}=== Итоги запуска ===", prefix)
         logger.info("{}Найдено вакансий:        {}", prefix, self.found)
+        if self.scores:
+            avg = sum(self.scores) / len(self.scores)
+            logger.info(
+                "{}Скор кандидатов:         средний {:.0f}, макс {}, мин {}",
+                prefix, avg, max(self.scores), min(self.scores),
+            )
         logger.info("{}Откликнулись:            {}", prefix, self.applied)
         logger.info("{}В manual_review:         {}", prefix, len(self.manual))
         logger.info("{}Пропущено:               {}", prefix, sum(self.skipped.values()))

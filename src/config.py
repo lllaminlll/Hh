@@ -48,6 +48,28 @@ class CoverLetterConfig(BaseModel):
     max_length: int = 1000
 
 
+class ScoringConfig(BaseModel):
+    """Rule-based скоринг вакансий 0–100: ранжирование и отсев по релевантности."""
+
+    enabled: bool = True
+    # Порог: вакансии со score ниже уходят в skip (low_score)
+    min_score: int = 40
+    # Минимальная зарплата (руб.); вакансия с указанной ЗП ниже — отсев
+    salary_floor: int = 0
+    # Желаемая зарплата для бонуса
+    salary_target: int = 0
+    # Регулярки заголовка целевых ролей (совпадение обязательно, +30)
+    title_positives: list[str] = Field(default_factory=list)
+    # Мгновенная дисквалификация при совпадении (заголовок + описание)
+    hard_negatives: list[str] = Field(default_factory=list)
+    # Компании-исключения (по всему тексту)
+    brand_negatives: list[str] = Field(default_factory=list)
+    # Ключевые навыки: +5 за каждое совпадение (макс +40)
+    stack_keywords: list[str] = Field(default_factory=list)
+    # Уровень: регэксп -> баллы бонуса (например "middle|средн": 10)
+    level_bonus: dict[str, int] = Field(default_factory=dict)
+
+
 class BrowserConfig(BaseModel):
     storage_state: str = "storage_state.json"
     headless: bool = True
@@ -62,6 +84,7 @@ class AppConfig(BaseModel):
     blacklist_companies: list[str] = Field(default_factory=list)
     blacklist_keywords: list[str] = Field(default_factory=list)
     cover_letter: CoverLetterConfig = Field(default_factory=CoverLetterConfig)
+    scoring: ScoringConfig = Field(default_factory=ScoringConfig)
     browser: BrowserConfig = Field(default_factory=BrowserConfig)
     db_path: str = "hh_autoapply.sqlite3"
     manual_review_csv: str = "manual_review.csv"

@@ -48,6 +48,46 @@ cover_letter:
     Здравствуйте! Заинтересовала ваша вакансия {vacancy_name}.
     Мой опыт релевантен требованиям, буду рад обсудить детали.
 
+# Rule-based скоринг вакансий 0–100: ранжирует и отсеивает по релевантности
+# без затрат на LLM. Настроен под профиль: junior+/middle, Python / системный
+# аналитик / продакт, зарплата 100–150к. Правь списки под себя.
+scoring:
+  enabled: true
+  min_score: 40                    # ниже порога — вакансия в skip (low_score)
+  salary_floor: 80000              # ЗП ниже (если указана) — отсев
+  salary_target: 150000            # ЗП >= этой — бонус к скору
+  # Целевые роли: совпадение заголовка обязательно (регэкспы, регистр не важен)
+  title_positives:
+    - "python"
+    - "бэкенд|backend"
+    - "систем\\w* аналит"
+    - "system.?analyst"
+    - "product|продакт|продукт.?менеджер|product.?owner|product.?manager"
+    - "ai|ml|llm"
+  # Мгновенная дисквалификация (не твой уровень / не твой профиль)
+  hard_negatives:
+    - "\\bsenior\\b|\\bлид\\b|\\blead\\b|ведущий|тимлид|head|principal"
+    - "1с|1c"
+    - "\\bqa\\b|тестировщик|автотест"
+    - "devops|sre"
+    - "верстальщик|frontend.?разработчик"
+  brand_negatives: []              # компании-исключения (по всему тексту)
+  # Ключевые навыки: +5 за совпадение, максимум +40
+  stack_keywords:
+    - "python|aiogram|fastapi|django|asyncio"
+    - "sql|postgres|postgresql"
+    - "rest|api|http"
+    - "docker|ci/cd|git"
+    - "llm|claude|langchain|rag|промпт"
+    - "playwright|парсинг|scraping"
+    - "sqlalchemy|orm"
+    - "требовани|bpmn|uml|use case|user story"
+    - "a/b|аналитик|метрик|продукт"
+  # Бонус за уровень: регэксп -> баллы (твой уровень junior+/middle)
+  level_bonus:
+    "junior|джун|младш": 6
+    "middle|мидл|средн": 10
+
 browser:
   storage_state: "storage_state.json"   # создаётся командой: python main.py login
   headless: true

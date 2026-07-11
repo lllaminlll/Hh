@@ -53,6 +53,8 @@ class Application(Base):
     # Статус переговоров из GET /negotiations: response / invitation / discard
     negotiation_state: Mapped[str] = mapped_column(String(32), default="")
     state_updated_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # Rule-based скор релевантности 0–100 (-1 = не считался)
+    score: Mapped[int] = mapped_column(default=-1)
     created_at: Mapped[datetime] = mapped_column(default=datetime.now, index=True)
 
 
@@ -63,6 +65,7 @@ _APPLICATIONS_EXTRA_COLUMNS: dict[str, str] = {
     "message": "TEXT DEFAULT ''",
     "negotiation_state": "VARCHAR(32) DEFAULT ''",
     "state_updated_at": "DATETIME",
+    "score": "INTEGER DEFAULT -1",
 }
 
 
@@ -128,6 +131,7 @@ def record_application(
     status: ApplyStatus,
     reason: str = "",
     message: str = "",
+    score: int = -1,
 ) -> None:
     vacancy_id, name, employer, url = _vacancy_fields(vacancy)
     with session_factory() as session, session.begin():
@@ -141,6 +145,7 @@ def record_application(
                 status=status.value,
                 reason=reason,
                 message=message,
+                score=score,
             )
         )
 

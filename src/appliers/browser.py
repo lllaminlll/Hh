@@ -45,6 +45,33 @@ CHOICE_INPUTS = 'input[type="radio"], input[type="checkbox"], select'
 ACTION_PAUSE_RANGE = (1.0, 3.0)
 DEFAULT_TIMEOUT_MS = 10_000
 
+# --- Антидетект (идея из s1rry/hhautoapply) --------------------------------
+USER_AGENTS = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+)
+VIEWPORTS = (
+    {"width": 1920, "height": 1080},
+    {"width": 1536, "height": 864},
+    {"width": 1440, "height": 900},
+    {"width": 1366, "height": 768},
+)
+# Ввод текста «по-человечески»: по словам с паузами вместо мгновенного fill
+TYPE_WORD_PAUSE_RANGE = (0.02, 0.09)
+
+
+async def human_type(locator, text: str) -> None:
+    """Печатает текст по словам со случайными паузами (антидетект)."""
+    await locator.click()
+    words = text.split(" ")
+    for i, word in enumerate(words):
+        chunk = word if i == len(words) - 1 else word + " "
+        await locator.press_sequentially(chunk, delay=random.uniform(20, 60))
+        await asyncio.sleep(random.uniform(*TYPE_WORD_PAUSE_RANGE))
+
 
 class BrowserApplier(Applier):
     def __init__(
@@ -69,7 +96,13 @@ class BrowserApplier(Applier):
             )
         self._playwright = await async_playwright().start()
         self._browser = await self._playwright.chromium.launch(headless=self._cfg.headless)
-        self._context = await self._browser.new_context(storage_state=str(state_path))
+        # UA и viewport выбираются случайно, но фиксируются на весь запуск
+        # (консистентный отпечаток в рамках сессии)
+        self._context = await self._browser.new_context(
+            storage_state=str(state_path),
+            user_agent=random.choice(USER_AGENTS),
+            viewport=random.choice(VIEWPORTS),
+        )
         self._page = await self._context.new_page()
         self._page.set_default_timeout(DEFAULT_TIMEOUT_MS)
 
@@ -118,7 +151,7 @@ class BrowserApplier(Applier):
 
         letter = page.locator(LETTER_INPUT)
         if await letter.count():
-            await letter.first.fill(message)
+            await human_type(letter.first, message)
             await self._pause()
 
         # Вопросы работодателя в форме отклика: свободные текстовые поля
@@ -182,7 +215,7 @@ class BrowserApplier(Applier):
             answer = await self._answers.answer_question(vacancy, question)
             if not answer:
                 return ApplyResult(ApplyStatus.MANUAL, "questions_no_answer")
-            await field.fill(answer)
+            await human_type(field, answer)
             await self._pause()
             logger.info("Ответ на вопрос работодателя: {}...", question[:80])
             notes.append(f"Вопрос: {question}\nОтвет: {answer}")

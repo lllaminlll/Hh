@@ -35,6 +35,7 @@ from src.models import (
     update_negotiation_states,
 )
 from src.report import RunReport, export_manual_csv, show_manual, show_stats
+from src.scoring import VacancyScorer
 from src.search import HHClient
 from src.utils import RateLimitExhaustedError, parse_hh_datetime
 
@@ -105,22 +106,49 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
         report.found = len(items)
         logger.info("Найдено вакансий: {}", len(items))
 
-        # --- фильтрация по данным поисковой выдачи ---
+        scorer = VacancyScorer(cfg.scoring) if cfg.scoring.enabled else None
+
+        # --- фильтрация по данным поисковой выдачи + rule-based скоринг ---
         candidates: list[dict[str, Any]] = []
         for item in items:
             decision = check_search_item(item, cfg, known)
-            if decision.action == "apply":
-                candidates.append(item)
-            elif decision.action == "manual":
+            if decision.action == "manual":
                 report.add_manual(item, decision.reason)
                 if not dry_run:
                     record_application(session_factory, item, ApplyStatus.MANUAL, decision.reason)
-            else:
+                continue
+            if decision.action == "skip":
                 report.skipped[decision.reason] += 1
                 # скипы пересматриваются на каждом запуске; пишем через upsert,
                 # чтобы не раздувать журнал; already_applied не пишем вовсе
                 if not dry_run and decision.reason != "already_applied":
                     record_skip(session_factory, item, decision.reason)
+                continue
+
+            # прошёл базовые фильтры -> считаем релевантность
+            if scorer is not None:
+                result = scorer.score(item)
+                item["_score"] = result.score
+                if not result.is_relevant:
+                    reason = f"low_score:{result.score}"
+                    if result.red_flags:
+                        reason = f"{result.red_flags[0]}"
+                    report.skipped[reason] += 1
+                    if not dry_run:
+                        record_skip(session_factory, item, reason)
+                    continue
+            if scorer is not None:
+                report.scores.append(int(item["_score"]))
+            candidates.append(item)
+
+        # лучшие вакансии первыми: сначала remote, потом по убыванию score
+        if scorer is not None:
+            candidates.sort(
+                key=lambda v: (
+                    0 if (v.get("schedule") or {}).get("id") == "remote" else 1,
+                    -int(v.get("_score", 0)),
+                )
+            )
 
         logger.info("Кандидатов после фильтров: {} (лимит на этот запуск: {})", len(candidates), budget)
 
@@ -157,9 +185,11 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
                     record_skip(session_factory, details, decision.reason)
                 continue
 
+            score = int(item.get("_score", -1))
             if dry_run:
                 logger.info(
-                    "[dry-run] Откликнулись бы: {} — {} ({})",
+                    "[dry-run] Откликнулись бы [score {}]: {} — {} ({})",
+                    score,
                     details.get("name"),
                     (details.get("employer") or {}).get("name"),
                     details.get("alternate_url"),
@@ -175,7 +205,8 @@ async def run_pipeline(config_path: Path, dry_run_flag: bool, live_flag: bool) -
             if result.note:
                 sent_message = f"{message}\n\n--- Ответы на вопросы ---\n{result.note}"
             record_application(
-                session_factory, details, result.status, result.reason, message=sent_message
+                session_factory, details, result.status, result.reason,
+                message=sent_message, score=score,
             )
 
             if result.status == ApplyStatus.APPLIED:
