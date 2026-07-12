@@ -70,6 +70,23 @@ class ScoringConfig(BaseModel):
     level_bonus: dict[str, int] = Field(default_factory=dict)
 
 
+class TelegramConfig(BaseModel):
+    """Автоответы AI-рекрутерам (ГигаРекрутер и т.п.) в Telegram."""
+
+    session_file: str = "tg_session"
+    # Подстроки имени/username чатов, на которые реагируем
+    recruiter_patterns: list[str] = Field(
+        default_factory=lambda: ["гигарекрутер", "gigarecruiter"]
+    )
+    # false: черновик ответа в «Избранное», отправляешь сам (рекомендуется
+    # для начала); true: бот отвечает в чат сам после паузы
+    auto_reply: bool = False
+    reply_delay_min_sec: float = 45.0
+    reply_delay_max_sec: float = 120.0
+    # Сколько последних сообщений диалога отдавать Claude как контекст
+    history_limit: int = 30
+
+
 class BrowserConfig(BaseModel):
     storage_state: str = "storage_state.json"
     headless: bool = True
@@ -86,6 +103,7 @@ class AppConfig(BaseModel):
     cover_letter: CoverLetterConfig = Field(default_factory=CoverLetterConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
     browser: BrowserConfig = Field(default_factory=BrowserConfig)
+    telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     db_path: str = "hh_autoapply.sqlite3"
     manual_review_csv: str = "manual_review.csv"
 
@@ -97,6 +115,9 @@ class Secrets(BaseSettings):
 
     hh_access_token: str = ""
     anthropic_api_key: str = ""
+    # Telegram API (my.telegram.org -> API development tools)
+    tg_api_id: int = 0
+    tg_api_hash: str = ""
 
 
 def load_config(path: Path = DEFAULT_CONFIG_PATH) -> AppConfig:

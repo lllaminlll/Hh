@@ -8,3 +8,6 @@ manual_review.csv
 venv/
 # личные данные — живут только локально (шаблон: profile.example.md)
 profile.md
+# сессия Telegram (user-bot)
+*.session
+*.session-journal

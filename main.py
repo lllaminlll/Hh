@@ -304,6 +304,57 @@ async def sync_negotiations(config_path: Path) -> None:
     )
 
 
+def _require_tg_secrets(secrets: Secrets) -> None:
+    if not secrets.tg_api_id or not secrets.tg_api_hash:
+        logger.error(
+            "TG_API_ID / TG_API_HASH не заданы в .env. Получи их на my.telegram.org "
+            "(API development tools) и добавь в .env"
+        )
+        sys.exit(1)
+
+
+async def telegram_login(config_path: Path) -> None:
+    """Интерактивный вход в Telegram: спросит телефон и код, сохранит сессию."""
+    cfg = load_config(config_path)
+    secrets = Secrets()
+    _require_tg_secrets(secrets)
+    from telethon import TelegramClient
+
+    client = TelegramClient(cfg.telegram.session_file, secrets.tg_api_id, secrets.tg_api_hash)
+    await client.start()  # интерактивно: телефон -> код из Telegram
+    me = await client.get_me()
+    logger.info("Вошли как {} (@{}). Сессия сохранена в {}.session",
+                me.first_name, me.username or "—", cfg.telegram.session_file)
+    await client.disconnect()
+
+
+async def telegram_listen(config_path: Path) -> None:
+    """Слушает чаты AI-рекрутеров и отвечает (или готовит черновики)."""
+    cfg = load_config(config_path)
+    secrets = Secrets()
+    _require_tg_secrets(secrets)
+    if not secrets.anthropic_api_key:
+        logger.error("ANTHROPIC_API_KEY не задан в .env — без него ответы генерировать нечем")
+        sys.exit(1)
+    if not Path(f"{cfg.telegram.session_file}.session").exists():
+        logger.error("Сессия Telegram не найдена — сначала выполни: python main.py tg-login")
+        sys.exit(1)
+
+    from src.telegram_recruiter import RecruiterAutoReply
+
+    bot = RecruiterAutoReply(
+        cfg.telegram,
+        cfg.cover_letter,
+        secrets.tg_api_id,
+        secrets.tg_api_hash,
+        secrets.anthropic_api_key,
+    )
+    try:
+        await bot.run()
+    finally:
+        await bot.close()
+
+
 async def login_flow(config_path: Path) -> None:
     """Открывает браузер для ручного логина и сохраняет storage_state."""
     cfg = load_config(config_path)
@@ -334,6 +385,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("manual", help="список вакансий для ручной обработки")
     sub.add_parser("sync", help="подтянуть статусы откликов (приглашение/отказ) из hh")
     sub.add_parser("login", help="сохранить сессию браузера для mode: browser")
+    sub.add_parser("tg-login", help="вход в Telegram для автоответов рекрутерам")
+    sub.add_parser("telegram", help="слушать чаты AI-рекрутеров (ГигаРекрутер) и отвечать")
     return parser
 
 
@@ -353,6 +406,10 @@ def main() -> None:
         asyncio.run(sync_negotiations(config_path))
     elif args.command == "login":
         asyncio.run(login_flow(config_path))
+    elif args.command == "tg-login":
+        asyncio.run(telegram_login(config_path))
+    elif args.command == "telegram":
+        asyncio.run(telegram_listen(config_path))
 
 
 if __name__ == "__main__":

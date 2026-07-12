@@ -126,5 +126,18 @@ browser:
   storage_state: "storage_state.json"   # создаётся командой: python main.py login
   headless: true
 
+# Автоответы AI-рекрутерам в Telegram (запуск: python main.py telegram)
+telegram:
+  session_file: "tg_session"       # создаётся командой: python main.py tg-login
+  recruiter_patterns:              # подстроки имени/username чатов
+    - "гигарекрутер"
+    - "gigarecruiter"
+  # false: черновики в «Избранное», отправляешь сам (начни с этого!)
+  # true: бот отвечает в чат сам после паузы
+  auto_reply: false
+  reply_delay_min_sec: 45
+  reply_delay_max_sec: 120
+  history_limit: 30
+
 db_path: "hh_autoapply.sqlite3"
 manual_review_csv: "manual_review.csv"
