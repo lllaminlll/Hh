@@ -1,11 +1,38 @@
 search:
   # Один запрос строкой или список запросов (несколько целевых ролей);
-  # результаты объединяются без дублей
+  # результаты объединяются без дублей. hh ищет по вхождению в названии,
+  # поэтому junior-варианты отдельно не нужны — их находит базовый запрос.
   text:
+    # Python / Backend
     - "python разработчик"
+    - "python developer"
     - "python backend"
+    - "разработчик telegram-ботов"
+    - "разработчик чат-ботов"
+    - "fullstack python"
+    # AI / LLM / ML
+    - "ai engineer"
+    - "ai инженер"
+    - "ai разработчик"
+    - "llm"
+    - "nlp"
+    - "ml engineer"
+    - "инженер по машинному обучению"
+    - "prompt engineer"
+    - "ai-ассистент"
+    # Системный анализ
     - "системный аналитик"
+    - "systems analyst"
+    - "бизнес-аналитик"
+    - "аналитик требований"
+    - "ит-аналитик"
+    # Продукт
     - "product manager"
+    - "продакт-менеджер"
+    - "product owner"
+    - "владелец продукта"
+    - "менеджер продукта"
+    - "product analyst"
   experience: "between1And3"       # noExperience | between1And3 | between3And6 | moreThan6
   area: 1                          # 1 = Москва, 113 = Россия
   schedule: null                   # remote и т.д., опционально
@@ -63,10 +90,14 @@ scoring:
   title_positives:
     - "python"
     - "бэкенд|backend"
-    - "систем\\w* аналит"
-    - "system.?analyst"
-    - "product|продакт|продукт.?менеджер|product.?owner|product.?manager"
-    - "ai|ml|llm"
+    - "телеграм|telegram|чат.?бот|\\bбот(ов|а|ы)?\\b"
+    - "\\bai\\b|\\bml\\b|\\bllm\\b|\\bnlp\\b|нейросет"
+    - "машинн\\w* обучени|machine.?learning"
+    - "prompt|промпт"
+    - "ai.?ассистент|rag"
+    - "систем\\w* аналит|system.?analyst"
+    - "бизнес.?аналит|аналитик требований|ит.?аналитик|it.?аналитик"
+    - "product|продакт|продукт.?менеджер|владелец продукта"
   # Мгновенная дисквалификация (не твой уровень / не твой профиль)
   hard_negatives:
     - "\\bsenior\\b|\\bлид\\b|\\blead\\b|ведущий|тимлид|head|principal"
